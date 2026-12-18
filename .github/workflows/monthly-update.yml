@@ -1,0 +1,89 @@
+# monthly-update.yml  --  GitHub reads this file and updates the card database by itself every month.
+# GitHub only looks for these files in the folder .github/workflows/
+
+name: Monthly card update                       # the name shown on the repo's Actions tab
+
+on:                                             # WHEN to run
+  schedule:                                     # at set times:
+    - cron: '17 8 1-7 * *'                      # minute 17, hour 8 (UTC), days 1-7, every month = about 4:17 a.m. in Nova Scotia (5:17 in summer)
+  workflow_dispatch:                            # also add a "Run workflow" button to the Actions tab
+    inputs:                                     # the choices shown when you press that button:
+      force:                                    # one choice, called 'force'
+        description: Update again even if this month's update already worked
+        type: boolean                           # a tick box
+        default: false                          # not ticked to begin with
+
+permissions:                                    # what this job may do:
+  contents: write                               # change files in this repo (needed to push the update)
+
+concurrency:                                    # never let two updates run together:
+  group: monthly-update                         # they share this name, so a second one waits for the first
+
+jobs:                                           # WHAT to do
+  update:                                       # one job, called 'update'
+    runs-on: ubuntu-latest                      # on a fresh Linux computer, deleted afterwards
+    timeout-minutes: 350                        # stop it if it hangs (GitHub's own limit is 360)
+    steps:                                      # the steps, in order:
+
+      - name: Copy the repo onto this computer
+        uses: actions/checkout@v7               # a ready-made step from GitHub
+        with:
+          ref: main                             # the newest version of the main branch
+
+      - name: Install Python
+        uses: actions/setup-python@v7           # another ready-made step
+        with:
+          python-version: '3.12'                # the same version Render uses
+
+      - name: Install what the website tests need
+        run: pip install -r web/requirements.txt httpx
+
+      - name: Update the cards and Forbidden Lists
+        id: cards                               # a short name, so later steps can ask how this one went
+        continue-on-error: true                 # if it fails, carry on: the staples may still work
+        timeout-minutes: 90                     # give up after an hour and a half
+        run: python program/ygo_auto_update.py cards ${{ inputs.force && '--force' || '' }}
+
+      - name: Check Staples
+        id: staples                             # (a short name again)
+        continue-on-error: true                 # if it fails, the cards are still saved
+        timeout-minutes: 210                    # this one can be slow: up to three and a half hours
+        run: python program/ygo_auto_update.py staples ${{ inputs.force && '--force' || '' }}
+
+      - name: Is there anything new?
+        id: changes                             # (a short name again)
+        # 1. 'autocrlf input' saves Linux-style line endings, so whole files don't look changed every month
+        # 2. 'git add' picks the data files and the Forbidden Lists
+        # 3. 'git reset' un-picks the downloaded deck files in staples_cache: they are only needed during the update
+        # 4. 'git diff --cached --quiet' asks "is nothing picked?"; the answer is saved as found=false or found=true
+        run: |
+          git config core.autocrlf input
+          git add program/data "forbidden lists"
+          git reset --quiet -- program/data/staples_cache
+          if git diff --cached --quiet; then echo "found=false" >> "$GITHUB_OUTPUT"; else echo "found=true" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Run the tests
+        if: steps.changes.outputs.found == 'true'    # only when there is something new
+        run: python -m unittest discover -s tests    # if a test fails, the job stops here and nothing is published
+
+      - name: Commit and push
+        if: steps.changes.outputs.found == 'true'    # only when there is something new (and the tests passed)
+        # 1-2. the name and address shown on the commit (GitHub's own robot account)
+        # 3.   commit the files picked above, with today's date in the message
+        # 4.   undo any leftover changes to other files, so the next line can't be blocked by them
+        # 5.   if you pushed something in the meantime, put this commit on top of yours
+        # 6.   send it to GitHub (this is what makes Render update the site)
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Automatic card update $(date -u +%Y-%m-%d)"
+          git reset --hard
+          git pull --rebase origin main
+          git push origin HEAD:main
+
+      - name: Report a failed part
+        # if either update failed, mark the whole run as failed: GitHub shows it, and tomorrow's run tries that part again
+        if: steps.cards.outcome == 'failure' || steps.staples.outcome == 'failure'
+        run: |
+          echo "Cards: ${{ steps.cards.outcome }} / Staples: ${{ steps.staples.outcome }}"
+          exit 1

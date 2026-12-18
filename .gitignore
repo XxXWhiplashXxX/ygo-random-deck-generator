@@ -8,3 +8,4 @@ program/backups/
 program/update_work/
 program/staples_work/
 program/*results*.json
+program/data/staples_cache/

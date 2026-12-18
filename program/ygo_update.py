@@ -73,7 +73,9 @@ def program_stamp() -> str:                                 # function: the prog
     h = hashlib.md5()                                                     # one running fingerprint for all the files
     for path in [P.PROGRAM / n for n in STAMP_SCRIPTS] + [P.DATA / n for n in STAMP_DATA]:  # every file that decides what cards.csv holds
         h.update(path.name.encode())                                      # the file's name ...
-        h.update(path.read_bytes() if path.is_file() else b"(missing)")   # ... and its contents (a missing file counts too)
+        # ... and its contents (a missing file counts too). Windows ends each line with \r\n and Linux with \n, so both are
+        # read as \n: the same files then give the same fingerprint on your PC and on GitHub's computers
+        h.update(path.read_bytes().replace(b"\r\n", b"\n") if path.is_file() else b"(missing)")
     return h.hexdigest()[:12]                                             # e.g. 'a1b2c3d4e5f6'
 
 
