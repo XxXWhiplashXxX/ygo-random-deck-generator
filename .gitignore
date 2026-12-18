@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+.venv/
+web/image_cache/*.jpg
+web/image_cache/*.tmp
+# made on each computer while using the program (not part of the project)
+program/backups/
+program/update_work/
+program/staples_work/
+program/*results*.json
